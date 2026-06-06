@@ -38,6 +38,7 @@
 #include "filter.h"
 #include "hex.h"
 #include "graph.h"
+#include "number.h"
 #include "scope.h"
 
 namespace stg {
@@ -478,7 +479,7 @@ class Processor {
       if (name.starts_with(kBuiltinPrefix)) {
         return true;
       }
-      Die() << "File filter is provided, but " << name << " ("
+      Die() << "File filter is provided, but '" << name << "' ("
             << EntryToString(entry) << ") doesn't have DW_AT_decl_file";
     }
     return (*file_filter_)(*file);
@@ -642,7 +643,7 @@ class Processor {
   void ProcessMethod(std::vector<Id>& methods, Entry& entry) {
     Subprogram subprogram = GetSubprogram(entry);
     auto id = maker_.Add<Function>(std::move(subprogram.node));
-    if (subprogram.external && subprogram.location) {
+    if (subprogram.external && !subprogram.locations.empty()) {
       // Only external functions with address are useful for ABI monitoring
       // TODO: cover virtual methods
       const auto new_symbol_idx = result_.symbols.size();
@@ -650,7 +651,7 @@ class Processor {
           .scoped_name = GetScopedNameForSymbol(
               new_symbol_idx, subprogram.name_with_context),
           .linkage_name = subprogram.linkage_name,
-          .location = *subprogram.location,
+          .locations = subprogram.locations,
           .type_id = id});
     }
     const auto virtuality = entry.MaybeGetUnsignedConstant(DW_AT_virtuality)
@@ -748,13 +749,9 @@ class Processor {
       switch (child_tag) {
         case DW_TAG_enumerator: {
           const std::string enumerator_name = GetName(child);
-          // TODO: detect signedness of underlying type and call
-          // an appropriate method.
-          std::optional<int64_t> value_optional =
+          std::optional<Number> value_optional =
               child.MaybeGetConstant(DW_AT_const_value);
           Check(value_optional.has_value()) << "Enumerator should have value";
-          // TODO: support both uint64_t and int64_t, depending on
-          // signedness of underlying type.
           enumerators.emplace_back(enumerator_name, *value_optional);
           break;
         }
@@ -799,7 +796,8 @@ class Processor {
       auto child_tag = child.GetTag();
       switch (child_tag) {
         case DW_TAG_member: {
-          if (child.GetOffset() != discriminant_entry->GetOffset()) {
+          if (discriminant_entry == std::nullopt
+              || child.GetOffset() != discriminant_entry->GetOffset()) {
             Die() << "Encountered rogue member for variant: "
                   << EntryToString(entry);
           }
@@ -866,6 +864,11 @@ class Processor {
       // This allows us to fill and register scoped_name (also empty string) to
       // be used in references.
       result.unscoped_name = std::string();
+    } else if (result.unscoped_name
+               && (result.unscoped_name == "_vtable$"
+                   || result.unscoped_name == "__clang_vtable")) {
+      // Clang cannot make up its mind. Normalise these.
+      result.unscoped_name = "{vtable}";
     }
     if (result.unscoped_name) {
       result.scoped_name = scope_.name + *result.unscoped_name;
@@ -887,8 +890,8 @@ class Processor {
     //     specification in one DIE" is rejected.
     if (name.scoped_name) {
       if (name.specification) {
-        Die() << "Entry has name " << *name.scoped_name
-              << " and specification " << Hex(*name.specification);
+        Die() << "Entry has name '" << *name.scoped_name
+              << "' and specification " << Hex(*name.specification);
       }
       return *name.scoped_name;
     }
@@ -914,7 +917,7 @@ class Processor {
           .scoped_name = GetScopedNameForSymbol(
               new_symbol_idx, name_with_context),
           .linkage_name = GetLinkageName(version_, entry),
-          .location = *location,
+          .locations = {*location},
           .type_id = referred_type_id});
     }
   }
@@ -922,14 +925,14 @@ class Processor {
   void ProcessFunction(Entry& entry) {
     Subprogram subprogram = GetSubprogram(entry);
     const Id id = AddProcessedNode<Function>(entry, std::move(subprogram.node));
-    if (subprogram.external && subprogram.location) {
+    if (subprogram.external && !subprogram.locations.empty()) {
       // Only external functions with address are useful for ABI monitoring
       const auto new_symbol_idx = result_.symbols.size();
       result_.symbols.push_back(Types::Symbol{
           .scoped_name = GetScopedNameForSymbol(
               new_symbol_idx, subprogram.name_with_context),
           .linkage_name = std::move(subprogram.linkage_name),
-          .location = *subprogram.location,
+          .locations = subprogram.locations,
           .type_id = id});
     }
   }
@@ -938,7 +941,7 @@ class Processor {
     Function node;
     NameWithContext name_with_context;
     std::string linkage_name;
-    std::optional<Location> location;
+    std::vector<Location> locations;
     bool external;
   };
 
@@ -1022,10 +1025,13 @@ class Processor {
       }
     }
 
+    // This includes both DW_AT_low_pc and DW_AT_ranges starts.
+    std::vector<Location> locations = entry.MaybeGetRangeStarts();
+
     return Subprogram{.node = Function(return_type_id, parameters),
                       .name_with_context = GetNameWithContext(entry),
                       .linkage_name = GetLinkageName(version_, entry),
-                      .location = entry.MaybeGetLocation(DW_AT_low_pc),
+                      .locations = std::move(locations),
                       .external = entry.GetFlag(DW_AT_external)};
   }
 
@@ -1084,7 +1090,6 @@ Types Process(Dwarf* dwarf, bool is_little_endian_binary,
 
   const Id void_id = graph.Add<Special>(Special::Kind::VOID);
   const Id variadic_id = graph.Add<Special>(Special::Kind::VARIADIC);
-  // TODO: Scope Processor to compilation units?
   Processor processor(graph, void_id, variadic_id, is_little_endian_binary,
                       file_filter, result);
   for (auto& compilation_unit : GetCompilationUnits(*dwarf)) {
