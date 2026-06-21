@@ -643,9 +643,8 @@ class Processor {
   void ProcessMethod(std::vector<Id>& methods, Entry& entry) {
     Subprogram subprogram = GetSubprogram(entry);
     auto id = maker_.Add<Function>(std::move(subprogram.node));
+    // Only external functions with address are useful for ABI monitoring
     if (subprogram.external && !subprogram.locations.empty()) {
-      // Only external functions with address are useful for ABI monitoring
-      // TODO: cover virtual methods
       const auto new_symbol_idx = result_.symbols.size();
       result_.symbols.push_back(Types::Symbol{
           .scoped_name = GetScopedNameForSymbol(
@@ -910,8 +909,8 @@ class Processor {
     auto referred_type = GetReferredType(entry);
     const Id referred_type_id = GetIdForEntry(referred_type);
 
+    // Only external variables with address are useful for ABI monitoring
     if (auto location = entry.MaybeGetLocation(DW_AT_location)) {
-      // Only external variables with address are useful for ABI monitoring
       const auto new_symbol_idx = result_.symbols.size();
       result_.symbols.push_back(Types::Symbol{
           .scoped_name = GetScopedNameForSymbol(
@@ -925,8 +924,8 @@ class Processor {
   void ProcessFunction(Entry& entry) {
     Subprogram subprogram = GetSubprogram(entry);
     const Id id = AddProcessedNode<Function>(entry, std::move(subprogram.node));
-    if (subprogram.external && !subprogram.locations.empty()) {
-      // Only external functions with address are useful for ABI monitoring
+    // Only functions with address are useful for ABI monitoring
+    if (!subprogram.locations.empty()) {
       const auto new_symbol_idx = result_.symbols.size();
       result_.symbols.push_back(Types::Symbol{
           .scoped_name = GetScopedNameForSymbol(
