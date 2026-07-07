@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 // -*- mode: C++ -*-
 //
-// Copyright 2022-2023 Google LLC
+// Copyright 2022-2026 Google LLC
 //
 // Licensed under the Apache License v2.0 with LLVM Exceptions (the
 // "License"); you may not use this file except in compliance with the
@@ -58,9 +58,12 @@ struct GetInterface {
 };
 
 Id Merge(Runtime& runtime, Graph& graph, const std::vector<Id>& roots) {
+  if (roots.size() == 1) {
+    return roots[0];
+  }
   bool failed = false;
   // this rewrites the graph on destruction
-  Unification unification(runtime, graph, Id(0), graph.Limit());
+  UnifyingGraph unifying_graph(runtime, graph, Id(0), graph.Limit());
   std::map<std::string, Id> symbols;
   std::map<std::string, Id> types;
   const GetInterface get;
@@ -75,7 +78,7 @@ Id Merge(Runtime& runtime, Graph& graph, const std::vector<Id>& roots) {
     // TODO: test type roots merge
     for (const auto& x : interface.types) {
       const auto [it, inserted] = types.insert(x);
-      if (!inserted && !unification.Unify(x.second, it->second)) {
+      if (!inserted && !unifying_graph.Unify(x.second, it->second)) {
         Warn() << "type conflict during merge: " << x.first;
         failed = true;
       }
@@ -134,7 +137,7 @@ int main(int argc, char* argv[]) {
   std::vector<std::pair<stg::InputFormat, const char*>> inputs;
   std::vector<const char*> outputs;
   bool opt_annotate = false;
-  static option opts[] = {
+  static const option opts[] = {
       {"metrics",         no_argument,       nullptr, 'm'},
       {"keep-duplicates", no_argument,       nullptr, 'd'},
       {"types",           no_argument,       nullptr, 't'},
@@ -220,18 +223,18 @@ int main(int argc, char* argv[]) {
     roots.reserve(inputs.size());
     for (auto& [format, input] : inputs) {
       roots.push_back(stg::Read(runtime, graph, format, input, opt_read_options,
-                                opt_file_filter));
+                                opt_file_filter.get()));
     }
-    stg::Id root =
-        roots.size() == 1 ? roots[0] : stg::Merge(runtime, graph, roots);
+    stg::Id root = stg::Merge(runtime, graph, roots);
     if (opt_symbol_filter) {
       stg::FilterSymbols(graph, root, *opt_symbol_filter);
     }
     if (!opt_keep_duplicates) {
       {
-        stg::Unification unification(runtime, graph, stg::Id(0), graph.Limit());
-        stg::ResolveTypes(runtime, graph, unification, {root});
-        root = unification.Find(root);
+        stg::UnifyingGraph unifying_graph(runtime, graph, stg::Id(0),
+                                          graph.Limit());
+        stg::ResolveTypes(runtime, unifying_graph, {root});
+        root = unifying_graph.Find(root);
       }
       const auto hashes = stg::Fingerprint(runtime, graph, root);
       root = stg::Deduplicate(runtime, graph, root, hashes);

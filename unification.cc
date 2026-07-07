@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 // -*- mode: C++ -*-
 //
-// Copyright 2022-2024 Google LLC
+// Copyright 2022-2026 Google LLC
 //
 // Licensed under the Apache License v2.0 with LLVM Exceptions (the
 // "License"); you may not use this file except in compliance with the
@@ -50,8 +50,24 @@ namespace {
 struct Unifier {
   enum Winner { Neither, Right, Left };  // makes p ? Right : Neither a no-op
 
-  Unifier(const Graph& graph, Unification& unification)
-      : graph(graph), unification(unification) {}
+  explicit Unifier(UnifyingGraph& unifying_graph)
+      : unifying_graph(unifying_graph) {}
+
+  Id Find(Id id) {
+    // Ensure id is canonicalised before querying the local speculative mapping,
+    // as mapping keys are stored as canonical IDs.
+    id = unifying_graph.Find(id);
+    while (true) {
+      auto it = mapping.find(id);
+      if (it != mapping.end()) {
+        // Canonicalise the target of the speculative mapping before attempting
+        // next lookup.
+        id = unifying_graph.Find(it->second);
+        continue;
+      }
+      return id;
+    }
+  }
 
   bool operator()(Id id1, Id id2) {
     Id fid1 = Find(id1);
@@ -69,7 +85,7 @@ struct Unifier {
       return true;
     }
 
-    const auto winner = graph.Apply2(*this, fid1, fid2);
+    const auto winner = unifying_graph.graph().Apply2(*this, fid1, fid2);
     if (winner == Neither) {
       return false;
     }
@@ -264,27 +280,14 @@ struct Unifier {
     return Neither;
   }
 
-  Id Find(Id id) {
-    while (true) {
-      id = unification.Find(id);
-      auto it = mapping.find(id);
-      if (it != mapping.end()) {
-        id = it->second;
-        continue;
-      }
-      return id;
-    }
-  }
-
-  const Graph& graph;
-  Unification& unification;
+  UnifyingGraph& unifying_graph;
   std::unordered_set<Pair> seen;
   std::unordered_map<Id, Id> mapping;
 };
 
 }  // namespace
 
-Unification::Unification(Runtime& runtime, Graph& graph, Id start, Id limit)
+UnifyingGraph::UnifyingGraph(Runtime& runtime, Graph& graph, Id start, Id limit)
     : graph_(graph),
       start_(start),
       mapping_(start, limit),
@@ -294,7 +297,7 @@ Unification::Unification(Runtime& runtime, Graph& graph, Id start, Id limit)
       union_known_(runtime, "unification.union_known"),
       union_unknown_(runtime, "unification.union_unknown") {}
 
-Unification::~Unification() noexcept(false) {
+UnifyingGraph::~UnifyingGraph() noexcept(false) {
   if (std::uncaught_exceptions() > 0) {
     // abort unification
     return;
@@ -322,7 +325,7 @@ Unification::~Unification() noexcept(false) {
   });
 }
 
-void Unification::Union(Id id1, Id id2) {
+void UnifyingGraph::Union(Id id1, Id id2) {
   // always prefer Find(id2) as a parent
   const Id fid1 = Find(id1);
   const Id fid2 = Find(id2);
@@ -334,7 +337,7 @@ void Unification::Union(Id id1, Id id2) {
   ++union_unknown_;
 }
 
-Id Unification::Find(Id id) {
+Id UnifyingGraph::Find(Id id) {
   ++find_query_;
   // path halving - tiny performance gain
   while (true) {
@@ -352,9 +355,8 @@ Id Unification::Find(Id id) {
   }
 }
 
-bool Unification::Unify(Id id1, Id id2) {
-  // TODO: Unifier only needs access to Unification::Find
-  Unifier unifier(graph_, *this);
+bool UnifyingGraph::Unify(Id id1, Id id2) {
+  Unifier unifier(*this);
   if (unifier(id1, id2)) {
     // commit
     for (const auto& s : unifier.mapping) {
