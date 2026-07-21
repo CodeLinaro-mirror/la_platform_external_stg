@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "graph.h"
+#include "runtime.h"
 
 namespace stg {
 
@@ -32,8 +33,8 @@ namespace stg {
 // determining the nodes to which substitution should apply (e.g., excluding
 // orphaned nodes).
 //
-// The caller must provide a reference to a callable object which should update
-// its Id argument only when needed (i.e., when the new value is different).
+// The caller must provide a reference to a callable object which maps an Id to
+// a new Id.
 //
 // The Update helpers may be used to update external node id references.
 template <typename Updater>
@@ -42,7 +43,11 @@ struct Substitute {
       : graph(graph), updater(updater) {}
 
   void Update(Id& id) const {
-    updater(id);
+    // update id to representative id, avoiding silent stores
+    const Id new_id = updater(id);
+    if (new_id != id) {
+      id = new_id;
+    }
   }
 
   void Update(std::vector<Id>& ids) const {
@@ -148,6 +153,24 @@ struct Substitute {
 
 template <class Updater>
 Substitute(Graph&, const Updater& updater) -> Substitute<decltype(updater)>;
+
+// Applies node ID substitutions and removes redundant nodes from a graph.
+//
+// find - map a node ID to its canonical representative ID.
+// for_each - invoke a function for each candidate node ID.
+void Rewrite(Graph& graph, auto&& find, auto&& for_each, Counter& retained,
+             Counter& removed) {
+  const Substitute substitute(graph, find);
+  for_each([&](Id id) {
+    if (find(id) == id) {
+      substitute(id);
+      ++retained;
+    } else {
+      graph.Remove(id);
+      ++removed;
+    }
+  });
+}
 
 }  // namespace stg
 

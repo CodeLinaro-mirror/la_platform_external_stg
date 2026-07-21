@@ -44,9 +44,9 @@ namespace stg {
 struct Id {
   // defined in graph.cc as maximum value for index type
   static const Id kInvalid;
-  explicit Id(size_t ix) : ix_(ix) {}
+  explicit Id(uint32_t ix) : ix_(ix) {}
   auto operator<=>(const Id&) const = default;
-  size_t ix_;
+  uint32_t ix_;
 };
 
 std::ostream& operator<<(std::ostream& os, Id id);
@@ -443,25 +443,24 @@ class Graph {
     Deallocate(id);
   }
 
-  template <typename FunctionObject, typename... Args>
-  decltype(auto) Apply(FunctionObject&& function, Id id, Args&&... args) const {
+  template <typename... Args>
+  decltype(auto) Apply(auto&& function, Id id, Args&&... args) const {
     const auto& [which, ix] = indirection_[id.ix_];
     return WithVector(*this, which, [&](const auto& vector) -> decltype(auto) {
       return function(vector[ix], std::forward<Args>(args)...);
     });
   }
 
-  template <typename FunctionObject, typename... Args>
-  decltype(auto) Apply(FunctionObject&& function, Id id, Args&&... args) {
+  template <typename... Args>
+  decltype(auto) Apply(auto&& function, Id id, Args&&... args) {
     const auto& [which, ix] = indirection_[id.ix_];
     return WithVector(*this, which, [&](auto& vector) -> decltype(auto) {
       return function(vector[ix], std::forward<Args>(args)...);
     });
   }
 
-  template <typename FunctionObject, typename... Args>
-  decltype(auto) Apply2(
-      FunctionObject&& function, Id id1, Id id2, Args&&... args) const {
+  template <typename... Args>
+  decltype(auto) Apply2(auto&& function, Id id1, Id id2, Args&&... args) const {
     const auto& [which1, ix1] = indirection_[id1.ix_];
     const auto& [which2, ix2] = indirection_[id2.ix_];
     if (which1 != which2) {
@@ -472,8 +471,7 @@ class Graph {
     });
   }
 
-  template <typename FunctionObject>
-  void ForEach(Id start, Id limit, FunctionObject&& function) const {
+  void ForEach(Id start, Id limit, auto&& function) const {
     for (size_t ix = start.ix_; ix < limit.ix_; ++ix) {
       const Id id(ix);
       if (Is(id)) {
@@ -504,9 +502,7 @@ class Graph {
     INTERFACE,
   };
 
-  template <typename Self, typename FunctionObject>
-  static decltype(auto) WithVector(
-      Self& self, Which which, FunctionObject&& function) {
+  static decltype(auto) WithVector(auto& self, Which which, auto&& function) {
     switch (which) {
       case Which::ABSENT:
         Die() << "undefined node";
@@ -547,7 +543,7 @@ class Graph {
     }
   }
 
-  std::vector<std::pair<Which, size_t>> indirection_;
+  std::vector<std::pair<Which, uint32_t>> indirection_;
 
   std::vector<Special> special_;
   std::vector<PointerReference> pointer_reference_;
@@ -606,8 +602,7 @@ struct InterfaceKey {
     return VersionedSymbolName(x);
   }
 
-  template <typename Node>
-  std::string operator()(const Node&) const {
+  std::string operator()(const auto&) const {
     Die() << "unexpected interface type";
   }
 
@@ -649,7 +644,19 @@ class DenseIdMapping {
   DenseIdMapping(Id start, Id limit) : offset_(start.ix_) {
     ids_.reserve(limit.ix_ - offset_);
   }
-  Id& operator[](Id id) {
+
+  // returns an updatable reference
+  Id& Get(Id& id) {
+    return At(id);
+  }
+
+  // records a new mapping
+  void Add(Id child, Id parent) {
+    At(child) = parent;
+  }
+
+ private:
+  Id& At(Id id) {
     const auto ix = id.ix_;
     if (ix < offset_) {
       Die() << "DenseIdMapping: out of range access";
@@ -658,7 +665,6 @@ class DenseIdMapping {
     return ids_[ix - offset_];
   }
 
- private:
   void Populate(size_t size) {
     for (size_t ix = offset_ + ids_.size(); ix < size; ++ix) {
       ids_.emplace_back(ix);
