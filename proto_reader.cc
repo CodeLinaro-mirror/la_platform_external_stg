@@ -327,8 +327,12 @@ stg::Special::Kind Transformer::Transform(Special::Kind x) {
       return stg::Special::Kind::VOID;
     case Special::VARIADIC:
       return stg::Special::Kind::VARIADIC;
-    case Special::NULLPTR:
-      return stg::Special::Kind::NULLPTR;
+    case Special::DECLTYPE_NULLPTR:
+      return stg::Special::Kind::DECLTYPE_NULLPTR;
+    case Special::DECLTYPE_AUTO:
+      return stg::Special::Kind::DECLTYPE_AUTO;
+    case Special::AUTO:
+      return stg::Special::Kind::AUTO;
     default:
       Die() << "unknown Special::Kind " << x;
   }
